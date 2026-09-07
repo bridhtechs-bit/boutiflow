@@ -1,0 +1,64 @@
+/* Reset et Accessibilité Globale */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background-color: var(--bf-bg-page);
+  color: var(--bf-text-main);
+  font-family: var(--bf-font-family);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Accessibilité Focus Visible (WCAG 8.9) */
+:focus-visible {
+  outline: 3px solid var(--bf-primary);
+  outline-offset: 2px;
+}
+
+/* Liens et boutons */
+a {
+  color: var(--bf-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  font-family: inherit;
+}
+
+/* Zone tactile mobile minimale de 48px */
+.bf-touch-target {
+  min-height: var(--bf-touch-min);
+  min-width: var(--bf-touch-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Structure de page mobile avec dégagement de la bottom-navigation */
+.bf-page-container {
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 16px;
+  padding-bottom: calc(var(--bf-bottom-nav-height) + 24px);
+}
+
+@media (min-width: 992px) {
+  .bf-page-container {
+    max-width: 1140px;
+    padding-bottom: 32px;
+  }
+}
