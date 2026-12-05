@@ -14,7 +14,20 @@ export const createOrderSchema = z.object({
             .min(1, 'La quantité doit être au moins 1')
         })
       )
-      .min(1, 'La commande doit contenir au moins un article.'),
+      .min(1, 'La commande doit contenir au moins un article.')
+      .superRefine((items, context) => {
+        const productIds = new Set();
+        items.forEach((item, index) => {
+          if (productIds.has(item.productId)) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, 'productId'],
+              message: 'Un produit ne peut apparaitre qu\'une seule fois par commande'
+            });
+          }
+          productIds.add(item.productId);
+        });
+      }),
 
     // Client : optionnel (vente anonyme autorisée)
     customerId: z.string().trim().optional().nullable(),
@@ -28,5 +41,14 @@ export const createOrderSchema = z.object({
     discount: z.coerce.number().min(0).optional().default(0),
     source: z.enum(['pos', 'whatsapp', 'manual']).optional().default('pos'),
     notes: z.string().trim().max(500).optional().default('')
+  })
+});
+
+export const prepareOrderSchema = z.object({
+  body: z.object({
+    items: z.array(z.object({
+      productId: z.string().trim(),
+      quantity: z.coerce.number().int().min(0)
+    })).min(1)
   })
 });

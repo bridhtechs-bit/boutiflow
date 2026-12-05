@@ -2,6 +2,11 @@ import mongoose from 'mongoose';
 import { Product } from '../products/product.model.js';
 import { Customer } from '../customers/customer.model.js';
 import { Order } from './order.model.js';
+import {
+  InventoryMovement,
+  INVENTORY_MOVEMENT_SOURCES,
+  INVENTORY_MOVEMENT_TYPES
+} from '../inventory/inventory.model.js';
 import { AppError } from '../../errors/AppError.js';
 import { ErrorCodes } from '../../errors/errorCodes.js';
 
@@ -12,9 +17,9 @@ import { ErrorCodes } from '../../errors/errorCodes.js';
  */
 const USE_TRANSACTIONS = false; // Passer à true en production avec Replica Set
 
-export const createOrder = async (shopId, data) => {
+export const createOrder = async (shopId, data, performedBy) => {
   // 1. Recharger TOUS les produits depuis la base (jamais depuis le frontend)
-  const productIds = data.items.map((item) => item.productId);
+  const productIds = [...new Set(data.items.map((item) => item.productId))];
   const dbProducts = await Product.find({ _id: { $in: productIds }, shop: shopId });
 
   if (dbProducts.length !== productIds.length) {
@@ -30,7 +35,6 @@ export const createOrder = async (shopId, data) => {
 
   // 2. Construire les items avec snapshot + pré-validation
   const orderItems = [];
-  const stockUpdates = [];
 
   for (const item of data.items) {
     const product = productMap.get(item.productId);
@@ -39,14 +43,6 @@ export const createOrder = async (shopId, data) => {
       throw AppError.badRequest(
         `Le produit "${product.name}" n'est pas disponible à la vente.`,
         ErrorCodes.CONFLICT
-      );
-    }
-
-    if (product.stock < item.quantity) {
-      throw AppError.badRequest(
-        `Stock insuffisant pour "${product.name}". Disponible : ${product.stock}, demandé : ${item.quantity}.`,
-        ErrorCodes.INSUFFICIENT_STOCK,
-        { productName: product.name, currentStock: product.stock, requested: item.quantity }
       );
     }
 
@@ -62,7 +58,6 @@ export const createOrder = async (shopId, data) => {
       subtotal
     });
 
-    stockUpdates.push({ productId: product._id, quantity: item.quantity });
   }
 
   // 3. Calculs financiers côté serveur
@@ -98,32 +93,7 @@ export const createOrder = async (shopId, data) => {
     };
   }
 
-  // 6. Décrémenter chaque stock de façon atomique conditionnelle ($inc + $gte)
-  const decremented = [];
-  for (const update of stockUpdates) {
-    const result = await Product.findOneAndUpdate(
-      { _id: update.productId, shop: shopId, stock: { $gte: update.quantity } },
-      { $inc: { stock: -update.quantity } },
-      { new: true }
-    );
-
-    if (!result) {
-      // Rollback des décrémentations déjà réalisées
-      for (const done of decremented) {
-        await Product.findByIdAndUpdate(done.productId, {
-          $inc: { stock: done.quantity }
-        });
-      }
-      const failedProduct = productMap.get(update.productId.toString());
-      throw AppError.badRequest(
-        `Le stock de "${failedProduct?.name}" a changé pendant l'opération. Veuillez réessayer.`,
-        ErrorCodes.INSUFFICIENT_STOCK
-      );
-    }
-    decremented.push(update);
-  }
-
-  // 7. Créer la commande
+  // 6. Créer la commande : le stock reste inchangé jusqu'à la sortie confirmée.
   const order = await Order.create({
     shop: shopId,
     customer: customerId,
@@ -134,7 +104,8 @@ export const createOrder = async (shopId, data) => {
     total,
     totalCost,
     profit,
-    status: 'completed',
+    status: 'pending',
+    fulfillmentStatus: 'ordered',
     source: data.source ?? 'pos',
     paymentStatus,
     amountPaid,
@@ -142,10 +113,104 @@ export const createOrder = async (shopId, data) => {
     notes: data.notes ?? ''
   });
 
-  // 8. Mettre à jour la fiche client si identifié
-  if (customerId) {
-    await Customer.findByIdAndUpdate(customerId, {
-      $inc: { totalOrders: 1, totalSpent: total, currentDebt: debtAmount },
+  return order.toDTO();
+};
+
+export const prepareOrder = async (shopId, orderId, items) => {
+  const order = await Order.findOne({ _id: orderId, shop: shopId });
+  if (!order) throw AppError.notFound('Commande introuvable.');
+  if (order.fulfillmentStatus === 'fulfilled') {
+    throw AppError.conflict('Cette commande est déjà sortie du stock.');
+  }
+  if (order.status === 'cancelled') throw AppError.conflict('Cette commande est annulée.');
+
+  const requested = new Map(order.items.map((item) => [item.productId.toString(), item]));
+  for (const prepared of items) {
+    const item = requested.get(prepared.productId);
+    if (!item) throw AppError.badRequest('Le produit préparé ne fait pas partie de la commande.');
+    if (prepared.quantity > item.quantity) {
+      throw AppError.badRequest(`La quantité préparée dépasse la quantité demandée pour ${item.productName}.`);
+    }
+    item.preparedQuantity = prepared.quantity;
+  }
+
+  const allPrepared = order.items.every((item) => item.preparedQuantity === item.quantity);
+  order.fulfillmentStatus = allPrepared ? 'ready' : 'preparing';
+  await order.save();
+  return order.toDTO();
+};
+
+export const confirmOrderExit = async (shopId, orderId, performedBy) => {
+  const order = await Order.findOne({ _id: orderId, shop: shopId });
+  if (!order) throw AppError.notFound('Commande introuvable.');
+  if (order.fulfillmentStatus === 'fulfilled') return order.toDTO();
+  if (!order.items.every((item) => item.preparedQuantity === item.quantity)) {
+    throw AppError.conflict('Toutes les quantités doivent être préparées avant la sortie.');
+  }
+
+  const claimedOrder = await Order.findOneAndUpdate(
+    { _id: orderId, shop: shopId, fulfillmentStatus: 'ready' },
+    { $set: { fulfillmentStatus: 'preparing' } },
+    { new: true }
+  );
+  if (!claimedOrder) {
+    const currentOrder = await Order.findOne({ _id: orderId, shop: shopId });
+    if (currentOrder?.fulfillmentStatus === 'fulfilled') return currentOrder.toDTO();
+    throw AppError.conflict('La sortie de cette commande est déjà en cours.');
+  }
+
+  const decremented = [];
+  try {
+    for (const item of order.items) {
+      const result = await Product.findOneAndUpdate(
+        { _id: item.productId, shop: shopId, stock: { $gte: item.quantity } },
+        { $inc: { stock: -item.quantity } },
+        { new: true }
+      );
+      if (!result) {
+        throw AppError.badRequest(
+          `Stock insuffisant pour "${item.productName}" au moment de la sortie.`,
+          ErrorCodes.INSUFFICIENT_STOCK
+        );
+      }
+      decremented.push({ productId: item.productId, quantity: item.quantity });
+    }
+
+    await InventoryMovement.insertMany(
+      order.items.map((item) => ({
+        shop: shopId,
+        product: item.productId,
+        quantity: -item.quantity,
+        type: INVENTORY_MOVEMENT_TYPES.STOCK_OUT,
+        source: INVENTORY_MOVEMENT_SOURCES.SALE,
+        reference: `Order #${order._id}`,
+        performedBy
+      }))
+    );
+
+    order.status = 'completed';
+    order.fulfillmentStatus = 'fulfilled';
+    order.stockReleasedAt = new Date();
+    await order.save();
+  } catch (error) {
+    await Promise.all([
+      Order.updateOne(
+        { _id: orderId, shop: shopId, fulfillmentStatus: 'preparing' },
+        { $set: { fulfillmentStatus: 'ready' } }
+      ),
+      decremented.map((done) =>
+        Product.findOneAndUpdate(
+          { _id: done.productId, shop: shopId },
+          { $inc: { stock: done.quantity } }
+        )
+      )
+    ].flat());
+    throw error;
+  }
+
+  if (order.customer) {
+    await Customer.findByIdAndUpdate(order.customer, {
+      $inc: { totalOrders: 1, totalSpent: order.total, currentDebt: order.debtAmount },
       $set: { lastOrderAt: new Date() }
     });
   }

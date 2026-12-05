@@ -12,6 +12,7 @@ const orderItemSchema = new mongoose.Schema(
     unitPrice: { type: Number, required: true, min: 0 },
     purchasePriceSnapshot: { type: Number, required: true, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
+    preparedQuantity: { type: Number, required: true, min: 0, default: 0 },
     subtotal: { type: Number, required: true, min: 0 }
   },
   { _id: false }
@@ -56,7 +57,13 @@ const orderSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ['completed', 'pending', 'cancelled'],
-      default: 'completed'
+      default: 'pending'
+    },
+    fulfillmentStatus: {
+      type: String,
+      enum: ['ordered', 'preparing', 'ready', 'fulfilled', 'cancelled'],
+      default: 'ordered',
+      index: true
     },
     source: {
       type: String,
@@ -71,7 +78,8 @@ const orderSchema = new mongoose.Schema(
     amountPaid: { type: Number, default: 0, min: 0 },
     debtAmount: { type: Number, default: 0, min: 0 },
 
-    notes: { type: String, default: '', trim: true }
+    notes: { type: String, default: '', trim: true },
+    stockReleasedAt: { type: Date, default: null }
   },
   {
     timestamps: true
@@ -94,6 +102,7 @@ orderSchema.methods.toDTO = function () {
       unitPrice: item.unitPrice,
       purchasePriceSnapshot: item.purchasePriceSnapshot,
       quantity: item.quantity,
+      preparedQuantity: item.preparedQuantity,
       subtotal: item.subtotal
     })),
     subtotal: this.subtotal,
@@ -102,11 +111,13 @@ orderSchema.methods.toDTO = function () {
     totalCost: this.totalCost,
     profit: this.profit,
     status: this.status,
+    fulfillmentStatus: this.fulfillmentStatus,
     source: this.source,
     paymentStatus: this.paymentStatus,
     amountPaid: this.amountPaid,
     debtAmount: this.debtAmount,
     notes: this.notes,
+    stockReleasedAt: this.stockReleasedAt,
     createdAt: this.createdAt
   };
 };

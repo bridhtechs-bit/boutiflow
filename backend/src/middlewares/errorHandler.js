@@ -1,5 +1,7 @@
+import * as Sentry from '@sentry/node';
 import { AppError } from '../errors/AppError.js';
 import { ErrorCodes } from '../errors/errorCodes.js';
+import { logError } from '../utils/logger.js';
 
 export const errorHandler = (err, req, res, next) => {
   let error = err;
@@ -53,7 +55,21 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   // Unhandled / unexpected internal error
-  console.error('💥 Unhandled Error:', err);
+  Sentry.withScope((scope) => {
+    if (req.user?._id) scope.setUser({ id: req.user._id.toString() });
+    scope.setContext('request', {
+      method: req.method,
+      path: req.originalUrl?.split('?')[0]
+    });
+    Sentry.captureException(err);
+  });
+  logError('Unhandled error', err, {
+    action: 'http.request',
+    method: req.method,
+    path: req.originalUrl?.split('?')[0],
+    userId: req.user?._id?.toString(),
+    shopId: req.shopId?.toString()
+  });
   return res.status(500).json({
     success: false,
     error: {

@@ -35,7 +35,17 @@ export const createApp = () => {
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
   if (env.NODE_ENV !== 'test') {
-    app.use(morgan('dev'));
+    app.use(morgan((tokens, req, res) => JSON.stringify({
+      timestamp: new Date().toISOString(),
+      severity: Number(tokens.status(req, res)) >= 500 ? 'error' : 'info',
+      action: 'http.request',
+      method: req.method,
+      path: req.originalUrl?.split('?')[0],
+      statusCode: Number(tokens.status(req, res)),
+      responseTimeMs: Number(tokens['response-time'](req, res)),
+      userId: req.user?._id?.toString(),
+      shopId: req.shopId?.toString()
+    }))));
   }
 
   // Global API rate limiting

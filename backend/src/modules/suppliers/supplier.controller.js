@@ -38,7 +38,12 @@ export const deleteSupplier = async (req, res, next) => {
 
 export const restockProduct = async (req, res, next) => {
   try {
-    const result = await supplierService.restockProduct(req.shopId, req.params.id, req.body);
+    const result = await supplierService.restockProduct(
+      req.shopId,
+      req.params.id,
+      req.body,
+      req.user._id
+    );
     return successResponse(res, result, 200);
   } catch (error) { next(error); }
 };

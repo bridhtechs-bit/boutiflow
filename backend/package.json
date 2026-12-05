@@ -5,10 +5,12 @@
   "main": "src/server.js",
   "type": "module",
   "scripts": {
+    "test": "node --test",
     "start": "node src/server.js",
     "dev": "nodemon src/server.js"
   },
   "dependencies": {
+    "@sentry/node": "^11.23.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

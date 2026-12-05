@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import * as Sentry from '@sentry/react';
 import { storage } from '../../services/storage/localStorage.js';
 import { authApi } from '../../services/api/authApi.js';
 
@@ -23,6 +24,7 @@ export const AuthProvider = ({ children }) => {
         const data = await authApi.getMe();
         setUser(data.user);
         setShop(data.shop);
+        Sentry.setUser(data.user?._id ? { id: data.user._id } : null);
         storage.setUser(data.user);
         storage.setShop(data.shop);
       } catch (err) {
@@ -31,6 +33,7 @@ export const AuthProvider = ({ children }) => {
         setUser(null);
         setShop(null);
         setToken(null);
+        Sentry.setUser(null);
       } finally {
         setIsLoading(false);
       }
@@ -48,6 +51,7 @@ export const AuthProvider = ({ children }) => {
     setToken(data.token);
     setUser(data.user);
     setShop(data.shop);
+    Sentry.setUser(data.user?._id ? { id: data.user._id } : null);
     return data;
   };
 
@@ -60,6 +64,7 @@ export const AuthProvider = ({ children }) => {
     setToken(data.token);
     setUser(data.user);
     setShop(null);
+    Sentry.setUser(data.user?._id ? { id: data.user._id } : null);
     return data;
   };
 
@@ -68,6 +73,7 @@ export const AuthProvider = ({ children }) => {
     setToken(null);
     setUser(null);
     setShop(null);
+    Sentry.setUser(null);
   };
 
   const updateShopState = (updatedShop) => {
